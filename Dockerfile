@@ -20,10 +20,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libegl1 \
     libgbm1 \
     libgl1 \
+    libglib2.0-bin \
     libgtk-3-0t64 \
     libnotify4 \
     libnss3 \
     libsecret-1-0 \
+    libsecret-tools \
     libxcomposite1 \
     libxdamage1 \
     libxkbcommon0 \
@@ -53,6 +55,9 @@ RUN install -d -m 0755 /etc/apt/keyrings \
  && update-alternatives --install /usr/bin/x-www-browser x-www-browser /usr/bin/firefox 200 \
  && update-alternatives --set x-www-browser /usr/bin/firefox
 
+# Share an in-memory Secret Service between bootstrap and Antigravity launchers.
+COPY --chmod=0755 scripts/with-antigravity-keyring /usr/local/bin/with-antigravity-keyring
+
 # Install Google Antigravity Desktop App (Linux x64)
 ARG ANTIGRAVITY_FALLBACK_URL="https://storage.googleapis.com/antigravity-public/antigravity-hub/2.37.0-6712985268387840/linux-x64/Antigravity.tar.gz"
 RUN set -eu; \
@@ -65,7 +70,7 @@ RUN set -eu; \
     echo "Installing Google Antigravity from ${AGY_URL}"; \
     mkdir -p /opt/antigravity; \
     curl -fsSL "${AGY_URL}" | tar -xzf - -C /opt/antigravity --strip-components=1; \
-    printf '#!/usr/bin/env bash\nexport BROWSER="${BROWSER:-firefox}"\nexec /opt/antigravity/antigravity --no-sandbox --disable-dev-shm-usage "$@"\n' \
+    printf '#!/usr/bin/env bash\nexport BROWSER="${BROWSER:-firefox}"\nexec /usr/local/bin/with-antigravity-keyring /opt/antigravity/antigravity --no-sandbox --disable-dev-shm-usage "$@"\n' \
       > /usr/local/bin/antigravity; \
     chmod +x /usr/local/bin/antigravity; \
     ICON_PATH="$(find /opt/antigravity -maxdepth 4 -iname '*icon*.png' -o -iname '*antigravity*.png' 2>/dev/null | head -n 1 || true)"; \

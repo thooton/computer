@@ -33,6 +33,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG = REPO_ROOT / "config.toml"
 MANAGED_RC_START = "# >>> codespaces-workstation >>>"
 MANAGED_RC_END = "# <<< codespaces-workstation <<<"
+ANTIGRAVITY_SECRET_ENV = "ANTIGRAVITY_KEYRING_JSON"
 
 
 def log(msg: str) -> None:
@@ -406,6 +407,44 @@ def sync_repositories(cfg: dict[str, Any], *, stage: str, dry_run: bool) -> None
                 warn(f"Failed to clone {full_name} via git (exit {res.returncode}).")
 
 
+def seed_antigravity_keyring(raw: str | None, *, dry_run: bool) -> None:
+    if not raw:
+        return
+
+    try:
+        entry = json.loads(raw)
+    except (ValueError, RecursionError):
+        entry = None
+    token = entry.get("token") if isinstance(entry, dict) else None
+    if not isinstance(token, dict) or not all(
+        isinstance(token.get(key), str) and token[key]
+        for key in ("access_token", "refresh_token")
+    ):
+        warn(f"{ANTIGRAVITY_SECRET_ENV} must contain the full Antigravity keyring JSON; skipping import.")
+        return
+
+    if dry_run:
+        log("[dry-run] Would seed the Antigravity keyring from the Codespaces user secret")
+        return
+    try:
+        subprocess.run(
+            ["with-antigravity-keyring", "--seed"],
+            input=raw,
+            text=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+            timeout=20,
+        )
+    except FileNotFoundError:
+        warn("Antigravity keyring helper is missing; rebuild the Codespace.")
+        return
+    except (OSError, subprocess.SubprocessError):
+        warn("Could not seed the Antigravity keyring; check the Codespaces desktop dependencies.")
+        return
+    log("Antigravity OS keyring is ready")
+
+
 def configure_antigravity(cfg: dict[str, Any], *, stage: str, dry_run: bool) -> None:
     ag_cfg = cfg.get("antigravity", {})
     auth_mode = str(ag_cfg.get("auth_mode", "oauth")).strip().lower()
@@ -440,7 +479,7 @@ def configure_fluxbox_menu(cfg: dict[str, Any], *, dry_run: bool) -> None:
     [exec] (Firefox) {{ firefox }} <>
     [exec] (Google Antigravity) {{ /usr/local/bin/antigravity }} <>
     [exec] (Oak) {{ {oak_bin} }} <>
-    [exec] (Antigravity CLI) {{ tilix -w /workspaces -e bash -lc "agy; exec bash" }} <>
+    [exec] (Antigravity CLI) {{ tilix -w /workspaces -e bash -lc "with-antigravity-keyring agy; exec bash" }} <>
     [separator]
     [exec] (Terminal) {{ tilix -w /workspaces -e bash -il }} <>
     [exec] (File Manager) {{ nautilus ~ }} <>
@@ -485,6 +524,12 @@ def main() -> int:
         cfg = tomllib.load(f)
 
     log(f"Running bootstrap (stage={args.stage}, config={args.config})")
+
+    # Don't pass the OAuth payload in the environment of other setup tools.
+    ag_secret = os.environ.pop(ANTIGRAVITY_SECRET_ENV, None)
+    if str(cfg.get("antigravity", {}).get("auth_mode", "oauth")).strip().lower() == "oauth":
+        seed_antigravity_keyring(ag_secret, dry_run=args.dry_run)
+    del ag_secret
 
     # Always refresh secret files & check expected env vars
     hydrate_secrets(cfg, dry_run=args.dry_run)

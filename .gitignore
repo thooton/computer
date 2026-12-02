@@ -1,0 +1,10 @@
+# Local secret & credential files — never commit these!
+.env
+.env.*
+*.pem
+*.key
+
+# Python / OS artifacts
+__pycache__/
+*.py[cod]
+.DS_Store

@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Share a Secret Service between the Codespaces lifecycle hook and noVNC apps.
+set -euo pipefail
+unset ANTIGRAVITY_KEYRING_JSON
+
+state="$HOME/.cache/antigravity-keyring"
+address="unix:path=$state/bus"
+
+bus_ready() {
+    gdbus call --address "$address" --timeout 2 \
+        --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+        --method org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1
+}
+
+if [[ ${1:-} != --seed ]]; then
+    if [[ -d "$state" && -O "$state" && ! -L "$state" && -f "$state/lock" ]]; then
+        exec 9<"$state/lock"
+        if flock -s -w 15 9 && [[ -f "$state/ready" && -S "$state/bus" ]] && bus_ready; then
+            export DBUS_SESSION_BUS_ADDRESS="$address"
+        fi
+        exec 9<&-
+    fi
+    exec "$@"
+fi
+
+# Isolate the D-Bus-activated GNOME keyring from the desktop's real keyring.
+umask 077
+mkdir -p -- "$state"
+[[ -d "$state" && -O "$state" && ! -L "$state" ]]
+chmod 0700 -- "$state"
+exec 9>"$state/lock"
+flock -x 9
+
+if ! bus_ready; then
+    rm -f -- "$state/bus" "$state/ready"
+    # A stopped container can leave GNOME's control socket behind.
+    rm -rf -- "$state/runtime"
+    mkdir -p -- "$state/data" "$state/runtime"
+    env -i PATH=/usr/bin:/bin HOME="$HOME" XDG_DATA_HOME="$state/data" \
+        XDG_RUNTIME_DIR="$state/runtime" \
+        dbus-daemon --session --address="$address" --fork --nopidfile \
+        9>&- </dev/null >/dev/null
+fi
+export DBUS_SESSION_BUS_ADDRESS="$address"
+
+# Antigravity checks the login collection, then the default alias. Use the
+# in-memory session collection as default so the tokens never land on disk.
+gdbus call --session --timeout 8 --dest org.freedesktop.secrets \
+    --object-path /org/freedesktop/secrets --method org.freedesktop.Secret.Service.SetAlias \
+    default /org/freedesktop/secrets/collection/session >/dev/null
+
+if ! secret-tool lookup service gemini username antigravity >/dev/null; then
+    secret-tool store --label="Password for 'antigravity' on 'gemini'" \
+        service gemini username antigravity
+fi
+: >"$state/ready"

@@ -29,7 +29,8 @@ update_on_start = true
 
 [antigravity]
 # Desktop App and CLI (agy) are baked into the container image.
-# "oauth" opens Firefox inside noVNC when you sign in.
+# OAuth uses ANTIGRAVITY_KEYRING_JSON from Codespaces User Secrets if set;
+# otherwise, sign in manually through Firefox inside noVNC.
 auth_mode = "oauth"
 update_cli_on_start = false
 
