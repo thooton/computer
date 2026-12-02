@@ -74,17 +74,17 @@ RUN set -eu; \
       > /usr/local/bin/antigravity; \
     chmod +x /usr/local/bin/antigravity; \
     ICON_PATH="$(find /opt/antigravity -maxdepth 4 -iname '*icon*.png' -o -iname '*antigravity*.png' 2>/dev/null | head -n 1 || true)"; \
-    cat <<EOF > /usr/share/applications/antigravity.desktop
-[Desktop Entry]
-Type=Application
-Name=Google Antigravity
-Comment=Google Antigravity Desktop App
-Exec=/usr/local/bin/antigravity %U
-Icon=${ICON_PATH:-applications-development}
-Terminal=false
-Categories=Development;IDE;
-StartupWMClass=Antigravity
-EOF
+    printf '%s\n' \
+      '[Desktop Entry]' \
+      'Type=Application' \
+      'Name=Google Antigravity' \
+      'Comment=Google Antigravity Desktop App' \
+      'Exec=/usr/local/bin/antigravity %U' \
+      "Icon=${ICON_PATH:-applications-development}" \
+      'Terminal=false' \
+      'Categories=Development;IDE;' \
+      'StartupWMClass=Antigravity' \
+      > /usr/share/applications/antigravity.desktop
 
 # Ensure ~/.local/bin is on PATH for login and non-login shells
 ENV PATH="/home/vscode/.local/bin:${PATH}"
