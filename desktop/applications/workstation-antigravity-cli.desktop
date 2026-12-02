@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Antigravity CLI
+Comment=Launch Google Antigravity CLI (agy)
+Exec=xfce4-terminal --title="Antigravity CLI" --working-directory=/workspaces -e "bash -lc 'with-antigravity-keyring agy; exec bash'"
+Icon=utilities-terminal
+Terminal=false
+Categories=Development;System;
+StartupNotify=true

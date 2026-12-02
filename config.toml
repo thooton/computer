@@ -39,7 +39,11 @@ update_cli_on_start = false
 apt = []
 
 [desktop]
-# Install a Fluxbox desktop menu featuring Firefox, Google Antigravity, Oak, and terminal shortcuts.
+# Configure the modern dark XFCE4 desktop (Arc-Dark theme, Papirus-Dark icons, taskbar, Whisker Menu).
+configure_desktop = true
+# Wallpaper image path (relative to repo root or absolute).
+wallpaper = "assets/wallpaper.png"
+# Keep the Fluxbox fallback menu updated as well.
 configure_fluxbox_menu = true
 default_browser = "firefox"
 

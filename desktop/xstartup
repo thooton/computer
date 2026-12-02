@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# TigerVNC session startup: launches a modern dark XFCE4 desktop.
+set -u
+
+unset SESSION_MANAGER
+unset DBUS_SESSION_BUS_ADDRESS
+
+export PATH="$HOME/.local/bin:$PATH"
+export BROWSER="${BROWSER:-firefox}"
+export XDG_CURRENT_DESKTOP="XFCE"
+export XDG_SESSION_TYPE="x11"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/runtime-$(id -u)}"
+mkdir -p "$XDG_RUNTIME_DIR"
+chmod 0700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+
+# Load X resources if present and set a dark backdrop immediately (avoids white flash).
+[ -r "$HOME/.Xresources" ] && xrdb "$HOME/.Xresources"
+command -v xsetroot >/dev/null 2>&1 && xsetroot -solid "#0f141e" || true
+
+exec dbus-launch --exit-with-session startxfce4

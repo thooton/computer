@@ -349,6 +349,7 @@ def ensure_latest_oak(cfg: dict[str, Any], *, stage: str, dry_run: bool) -> None
         oak_bin.symlink_to(install_dir / "oak")
 
     version_file.write_text(f"{latest_tag}\n", encoding="utf-8")
+    sync_oak_panel_launcher(dry_run=dry_run)
     log(f"Installed oak {latest_tag} into {install_dir}")
 
 
@@ -468,6 +469,179 @@ def configure_antigravity(cfg: dict[str, Any], *, stage: str, dry_run: bool) -> 
                 warn(f"Could not inspect {cli_settings}: {exc}")
 
 
+def sync_oak_panel_launcher(*, dry_run: bool) -> None:
+    """Keep the pinned XFCE panel launcher for Oak synced with oak's desktop entry."""
+    oak_desktop = Path.home() / ".local/share/applications/oak.desktop"
+    launcher_dir = Path.home() / ".config/xfce4/panel/launcher-5"
+    if not oak_desktop.exists() or not launcher_dir.parent.exists():
+        return
+    if dry_run:
+        log(f"[dry-run] Would sync {oak_desktop} to {launcher_dir / 'oak.desktop'}")
+        return
+    launcher_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(oak_desktop, launcher_dir / "oak.desktop")
+
+
+def resolve_wallpaper_path(desktop_cfg: dict[str, Any]) -> Path | None:
+    raw = str(desktop_cfg.get("wallpaper", "assets/wallpaper.png")).strip()
+    if raw:
+        candidate = expand_path(raw)
+        if not candidate.is_absolute():
+            candidate = REPO_ROOT / candidate
+        if candidate.exists():
+            return candidate
+    system_default = Path("/usr/share/backgrounds/workstation-wallpaper.png")
+    return system_default if system_default.exists() else None
+
+
+def configure_desktop(cfg: dict[str, Any], *, force: bool, dry_run: bool) -> None:
+    """Converge the modern dark XFCE4 desktop, wallpaper, and TigerVNC xstartup."""
+    desktop_cfg = cfg.get("desktop", {})
+    if not desktop_cfg.get("configure_desktop", True):
+        return
+
+    desktop_src = REPO_ROOT / "desktop"
+    if not desktop_src.exists():
+        return
+
+    home = Path.home()
+    xstartup_src = desktop_src / "xstartup"
+    xstartup_dst = home / ".vnc/xstartup"
+    if xstartup_src.exists() and (force or not xstartup_dst.exists()):
+        if dry_run:
+            log(f"[dry-run] Would install {xstartup_dst}")
+        else:
+            xstartup_dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(xstartup_src, xstartup_dst)
+            xstartup_dst.chmod(0o755)
+            log(f"Updated TigerVNC xstartup at {xstartup_dst}")
+
+    # Copy user-local wallpaper so custom config.toml wallpapers work without rebuilding the image.
+    wallpaper_src = resolve_wallpaper_path(desktop_cfg)
+    wallpaper_target: Path | None = None
+    if wallpaper_src is not None:
+        ext = wallpaper_src.suffix or ".png"
+        user_bg = home / f".local/share/backgrounds/workstation-wallpaper{ext}"
+        if dry_run:
+            log(f"[dry-run] Would install wallpaper {wallpaper_src} -> {user_bg}")
+            wallpaper_target = user_bg
+        else:
+            user_bg.parent.mkdir(parents=True, exist_ok=True)
+            if wallpaper_src.resolve() != user_bg.resolve():
+                shutil.copy2(wallpaper_src, user_bg)
+            wallpaper_target = user_bg
+
+    # Sync XFCE4 and GTK-3.0 config templates (on create/all, or if missing on start).
+    for rel_src, dst_root in (
+        (desktop_src / "xfce4", home / ".config/xfce4"),
+        (desktop_src / "gtk-3.0", home / ".config/gtk-3.0"),
+    ):
+        if not rel_src.exists():
+            continue
+        for src_file in sorted(rel_src.rglob("*")):
+            if not src_file.is_file():
+                continue
+            rel = src_file.relative_to(rel_src)
+            dst_file = dst_root / rel
+            if not force and dst_file.exists():
+                continue
+            if dry_run:
+                log(f"[dry-run] Would write {dst_file}")
+                continue
+            dst_file.parent.mkdir(parents=True, exist_ok=True)
+            if rel.name == "xfce4-desktop.xml" and wallpaper_target is not None:
+                text = src_file.read_text(encoding="utf-8").replace(
+                    "/usr/share/backgrounds/workstation-wallpaper.png",
+                    str(wallpaper_target),
+                )
+                dst_file.write_text(text, encoding="utf-8")
+            else:
+                shutil.copy2(src_file, dst_file)
+
+    # Sync user-local custom application entries.
+    apps_src = desktop_src / "applications"
+    apps_dst = home / ".local/share/applications"
+    if apps_src.exists() and force:
+        if dry_run:
+            log(f"[dry-run] Would sync custom desktop entries into {apps_dst}")
+        else:
+            apps_dst.mkdir(parents=True, exist_ok=True)
+            for entry in sorted(apps_src.glob("*.desktop")):
+                shutil.copy2(entry, apps_dst / entry.name)
+
+    # Ensure pinned taskbar launchers exist.
+    panel_launchers: list[tuple[str, list[Path], str]] = [
+        (
+            "launcher-3",
+            [Path("/usr/share/applications/firefox.desktop")],
+            "[Desktop Entry]\nType=Application\nName=Firefox\nExec=firefox %u\nIcon=firefox\nTerminal=false\n",
+        ),
+        (
+            "launcher-4",
+            [Path("/usr/share/applications/antigravity.desktop")],
+            "[Desktop Entry]\nType=Application\nName=Google Antigravity\nExec=/usr/local/bin/antigravity %U\nIcon=applications-development\nTerminal=false\n",
+        ),
+        (
+            "launcher-5",
+            [home / ".local/share/applications/oak.desktop"],
+            f"[Desktop Entry]\nType=Application\nName=Oak\nExec={home / '.local/bin/oak'}\nIcon=oak\nTerminal=false\n",
+        ),
+        (
+            "launcher-6",
+            [
+                home / ".local/share/applications/workstation-terminal.desktop",
+                Path("/usr/share/applications/workstation-terminal.desktop"),
+            ],
+            "[Desktop Entry]\nType=Application\nName=Terminal\nExec=xfce4-terminal --working-directory=/workspaces\nIcon=utilities-terminal\nTerminal=false\n",
+        ),
+        (
+            "launcher-7",
+            [Path("/usr/share/applications/thunar.desktop")],
+            "[Desktop Entry]\nType=Application\nName=Files\nExec=thunar %F\nIcon=system-file-manager\nTerminal=false\n",
+        ),
+    ]
+    panel_dir = home / ".config/xfce4/panel"
+    for launcher_name, candidates, fallback in panel_launchers:
+        item_name = {
+            "launcher-3": "firefox.desktop",
+            "launcher-4": "antigravity.desktop",
+            "launcher-5": "oak.desktop",
+            "launcher-6": "workstation-terminal.desktop",
+            "launcher-7": "thunar.desktop",
+        }[launcher_name]
+        dst = panel_dir / launcher_name / item_name
+        if not force and dst.exists():
+            continue
+        if dry_run:
+            log(f"[dry-run] Would populate panel launcher {dst}")
+            continue
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        chosen = next((c for c in candidates if c.exists()), None)
+        if chosen is not None:
+            shutil.copy2(chosen, dst)
+        else:
+            dst.write_text(fallback, encoding="utf-8")
+
+    # If XFCE is already running live, apply the wallpaper immediately via xfconf-query.
+    if not dry_run and wallpaper_target is not None and shutil.which("xfconf-query") and os.environ.get("DISPLAY"):
+        res = run(
+            ["xfconf-query", "-c", "xfce4-desktop", "-l"],
+            dry_run=False,
+            check=False,
+            capture_output=True,
+        )
+        if res is not None and res.returncode == 0:
+            for prop in res.stdout.splitlines():
+                if prop.endswith("/last-image"):
+                    run(
+                        ["xfconf-query", "-c", "xfce4-desktop", "-p", prop, "-s", str(wallpaper_target)],
+                        dry_run=False,
+                        check=False,
+                    )
+
+    log("Configured modern XFCE4 desktop")
+
+
 def configure_fluxbox_menu(cfg: dict[str, Any], *, dry_run: bool) -> None:
     desktop_cfg = cfg.get("desktop", {})
     if not desktop_cfg.get("configure_fluxbox_menu", True):
@@ -479,17 +653,17 @@ def configure_fluxbox_menu(cfg: dict[str, Any], *, dry_run: bool) -> None:
     [exec] (Firefox) {{ firefox }} <>
     [exec] (Google Antigravity) {{ /usr/local/bin/antigravity }} <>
     [exec] (Oak) {{ {oak_bin} }} <>
-    [exec] (Antigravity CLI) {{ tilix -w /workspaces -e bash -lc "with-antigravity-keyring agy; exec bash" }} <>
+    [exec] (Antigravity CLI) {{ xfce4-terminal --title="Antigravity CLI" --working-directory=/workspaces -e "bash -lc 'with-antigravity-keyring agy; exec bash'" }} <>
     [separator]
-    [exec] (Terminal) {{ tilix -w /workspaces -e bash -il }} <>
-    [exec] (File Manager) {{ nautilus ~ }} <>
+    [exec] (Terminal) {{ xfce4-terminal --working-directory=/workspaces }} <>
+    [exec] (File Manager) {{ thunar ~ }} <>
     [exec] (Text Editor) {{ mousepad }} <>
     [submenu] (System) {{}}
-        [exec] (Set Resolution) {{ tilix -t "Set Resolution" -e bash /usr/local/bin/set-resolution }} <>
+        [exec] (Display Settings) {{ xfce4-display-settings }} <>
         [exec] (Edit Application Menu) {{ mousepad ~/.fluxbox/menu }} <>
         [exec] (Passwords and Keys) {{ seahorse }} <>
-        [exec] (Top Processes) {{ tilix -t "Top" -e htop }} <>
-        [exec] (Disk Utilization) {{ tilix -t "Disk Utilization" -e ncdu / }} <>
+        [exec] (Top Processes) {{ xfce4-terminal --title="Top" -e htop }} <>
+        [exec] (Disk Utilization) {{ xfce4-terminal --title="Disk Utilization" -e "ncdu /" }} <>
         [reconfig] (Reload Config)
         [restart] (Restart Fluxbox)
     [end]
@@ -501,7 +675,14 @@ def configure_fluxbox_menu(cfg: dict[str, Any], *, dry_run: bool) -> None:
 
     menu_path.parent.mkdir(parents=True, exist_ok=True)
     menu_path.write_text(menu_content, encoding="utf-8")
-    log(f"Updated Fluxbox menu at {menu_path}")
+    # Also ensure Fluxbox never falls back to a solid white background if ever used.
+    overlay_path = Path.home() / ".fluxbox/overlay"
+    if not overlay_path.exists():
+        overlay_path.write_text(
+            "background: flat\nbackground.color: #0f141e\n",
+            encoding="utf-8",
+        )
+    log(f"Updated Fluxbox fallback menu at {menu_path}")
 
 
 def main() -> int:
@@ -537,14 +718,19 @@ def main() -> int:
     if args.stage in ("create", "all"):
         configure_shell_and_git(cfg, dry_run=args.dry_run)
         install_extra_apt_packages(cfg, dry_run=args.dry_run)
-        configure_fluxbox_menu(cfg, dry_run=args.dry_run)
 
     ensure_latest_oak(cfg, stage=args.stage, dry_run=args.dry_run)
     configure_antigravity(cfg, stage=args.stage, dry_run=args.dry_run)
     sync_repositories(cfg, stage=args.stage, dry_run=args.dry_run)
 
-    if args.stage == "start":
-        # Ensure our menu wasn't overwritten or skipped on first boot
+    if args.stage in ("create", "all"):
+        configure_desktop(cfg, force=True, dry_run=args.dry_run)
+        configure_fluxbox_menu(cfg, dry_run=args.dry_run)
+    elif args.stage == "start":
+        # Seed any missing XFCE desktop/xstartup files without overwriting user tweaks.
+        configure_desktop(cfg, force=False, dry_run=args.dry_run)
+        sync_oak_panel_launcher(dry_run=args.dry_run)
+        # Ensure Fluxbox fallback menu wasn't overwritten or skipped on first boot.
         menu_path = Path.home() / ".fluxbox/menu"
         if not menu_path.exists() or "Workstation Menu" not in menu_path.read_text(encoding="utf-8"):
             configure_fluxbox_menu(cfg, dry_run=args.dry_run)

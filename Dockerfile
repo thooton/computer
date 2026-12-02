@@ -2,44 +2,75 @@ FROM mcr.microsoft.com/devcontainers/base:ubuntu-24.04
 
 ARG DEBIAN_FRONTEND=noninteractive
 
-# Core CLI utilities + GUI / Electron / Chromium / Oak / Keyring runtime dependencies
+# Core CLI utilities + Modern XFCE4 desktop + GUI / Electron / Chromium / Oak (winit + wgpu) / Keyring runtime deps
 RUN apt-get update && apt-get install -y --no-install-recommends \
+    arc-theme \
     ca-certificates \
     curl \
     dbus-x11 \
     desktop-file-utils \
+    fonts-inter \
+    fonts-jetbrains-mono \
     fonts-liberation \
     fonts-noto-color-emoji \
     gnome-keyring \
     gnupg \
+    gtk2-engines-murrine \
     jq \
     libasound2t64 \
     libatk-bridge2.0-0t64 \
     libcups2t64 \
+    libdbus-1-3 \
     libdrm2 \
+    libegl-mesa0 \
     libegl1 \
+    libfontconfig1 \
     libgbm1 \
     libgl1 \
+    libgl1-mesa-dri \
+    libgles2 \
     libglib2.0-bin \
+    libglx-mesa0 \
     libgtk-3-0t64 \
     libnotify4 \
     libnss3 \
+    librsvg2-common \
     libsecret-1-0 \
     libsecret-tools \
+    libvulkan1 \
+    libx11-xcb1 \
+    libxcb-randr0 \
     libxcomposite1 \
+    libxcursor1 \
     libxdamage1 \
+    libxi6 \
+    libxkbcommon-x11-0 \
     libxkbcommon0 \
     libxrandr2 \
     libxshmfence1 \
     libxss1 \
     libxtst6 \
+    mesa-vulkan-drivers \
+    papirus-icon-theme \
     python3 \
     ripgrep \
+    thunar \
     tmux \
     unzip \
+    vulkan-tools \
     wget \
+    xdg-desktop-portal-gtk \
     xdg-utils \
+    xfce4-notifyd \
+    xfce4-panel \
+    xfce4-session \
+    xfce4-settings \
+    xfce4-terminal \
+    xfce4-whiskermenu-plugin \
+    xfdesktop4 \
+    xfwm4 \
     xz-utils \
+ && update-alternatives --set x-session-manager /usr/bin/xfce4-session || true \
  && rm -rf /var/lib/apt/lists/*
 
 # Install native Firefox (.deb) from Mozilla's official APT repo (avoids Ubuntu Snap stub)
@@ -86,10 +117,15 @@ RUN set -eu; \
       'StartupWMClass=Antigravity' \
       > /usr/share/applications/antigravity.desktop
 
-# Ensure ~/.local/bin is on PATH for login and non-login shells
-ENV PATH="/home/vscode/.local/bin:${PATH}"
+# Ensure ~/.local/bin is on PATH and use 24-bit TrueColor VNC (required for Oak wgpu + crisp themes)
+ENV PATH="/home/vscode/.local/bin:${PATH}" \
+    VNC_RESOLUTION="1600x900x24"
 RUN printf 'export PATH="$HOME/.local/bin:$PATH"\n' > /etc/profile.d/local-bin.sh \
  && chmod 0644 /etc/profile.d/local-bin.sh
+
+# Install workstation wallpaper and custom desktop application shortcuts
+COPY assets/wallpaper.png /usr/share/backgrounds/workstation-wallpaper.png
+COPY desktop/applications/ /usr/share/applications/
 
 # Install Google Antigravity CLI (agy) and baseline latest oak_public as the vscode user
 USER vscode
@@ -112,4 +148,32 @@ RUN set -eu; \
     "$OAK_DIR/install.sh"; \
     [ -n "$TAG" ] && printf '%s\n' "$TAG" > "$OAK_DIR/.version" || true
 
+# Bake modern XFCE4 dark desktop configuration and TigerVNC xstartup into the image
+COPY --chown=vscode:vscode --chmod=0755 desktop/xstartup /home/vscode/.vnc/xstartup
+COPY --chown=vscode:vscode desktop/xfce4/ /home/vscode/.config/xfce4/
+COPY --chown=vscode:vscode desktop/gtk-3.0/ /home/vscode/.config/gtk-3.0/
+
+# Populate pinned taskbar launcher directories so icons work immediately on first boot
+RUN set -eu; \
+    PANEL_DIR="$HOME/.config/xfce4/panel"; \
+    mkdir -p "$PANEL_DIR/launcher-3" "$PANEL_DIR/launcher-4" "$PANEL_DIR/launcher-5" \
+             "$PANEL_DIR/launcher-6" "$PANEL_DIR/launcher-7"; \
+    if [ -f /usr/share/applications/firefox.desktop ]; then \
+        cp /usr/share/applications/firefox.desktop "$PANEL_DIR/launcher-3/firefox.desktop"; \
+    else \
+        printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Firefox' 'Exec=firefox %u' 'Icon=firefox' 'Terminal=false' \
+            > "$PANEL_DIR/launcher-3/firefox.desktop"; \
+    fi; \
+    cp /usr/share/applications/antigravity.desktop "$PANEL_DIR/launcher-4/antigravity.desktop"; \
+    cp "$HOME/.local/share/applications/oak.desktop" "$PANEL_DIR/launcher-5/oak.desktop"; \
+    cp /usr/share/applications/workstation-terminal.desktop "$PANEL_DIR/launcher-6/workstation-terminal.desktop"; \
+    if [ -f /usr/share/applications/thunar.desktop ]; then \
+        cp /usr/share/applications/thunar.desktop "$PANEL_DIR/launcher-7/thunar.desktop"; \
+    else \
+        printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Files' 'Exec=thunar %F' 'Icon=system-file-manager' 'Terminal=false' \
+            > "$PANEL_DIR/launcher-7/thunar.desktop"; \
+    fi
+
 USER root
+RUN [ -f /home/vscode/.local/share/oak/oak.png ] && cp /home/vscode/.local/share/oak/oak.png /usr/share/pixmaps/oak.png || true \
+ && update-desktop-database /usr/share/applications 2>/dev/null || true

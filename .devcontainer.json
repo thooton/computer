@@ -26,6 +26,9 @@
     }
   },
   "remoteUser": "vscode",
+  "containerEnv": {
+    "VNC_RESOLUTION": "1600x900x24"
+  },
   "postCreateCommand": "python3 scripts/bootstrap.py --stage create",
   "postStartCommand": "python3 scripts/bootstrap.py --stage start",
   "customizations": {
