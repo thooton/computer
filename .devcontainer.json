@@ -1,0 +1,38 @@
+{
+  "name": "Persistent Cloud Computer",
+  "build": {
+    "dockerfile": "Dockerfile"
+  },
+  "features": {
+    "ghcr.io/devcontainers/features/desktop-lite:1": {
+      "webPort": "6080",
+      "vncPort": "5901",
+      "password": "noPassword"
+    },
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+  },
+  "forwardPorts": [
+    6080,
+    5901
+  ],
+  "portsAttributes": {
+    "6080": {
+      "label": "Desktop (noVNC)",
+      "onAutoForward": "notify"
+    },
+    "5901": {
+      "label": "VNC Server",
+      "onAutoForward": "silent"
+    }
+  },
+  "remoteUser": "vscode",
+  "postCreateCommand": "python3 scripts/bootstrap.py --stage create",
+  "postStartCommand": "python3 scripts/bootstrap.py --stage start",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "Google.google-antigravity"
+      ]
+    }
+  }
+}

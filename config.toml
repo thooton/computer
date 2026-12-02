@@ -1,0 +1,69 @@
+# Declarative workstation configuration.
+# Edit this file and rebuild the Codespace — or run:
+#   python3 scripts/bootstrap.py --stage all
+# to converge your environment cleanly.
+
+[github]
+# Default GitHub owner for repos listed without an explicit "owner/" prefix.
+user = "thooton"
+# Directory where repositories are cloned.
+clone_dir = "/workspaces/repos"
+# Repositories to clone automatically (use "repo" for thooton/<repo>, or "owner/repo" for others).
+repos = [
+  "oak_public",
+]
+# Fast-forward clean repos on container start.
+pull_on_start = false
+# Codespaces User Secret env var with a fine-grained PAT for cloning private repos.
+# Falls back to GH_TOKEN and Codespaces' built-in GITHUB_TOKEN if unset.
+token_env = "THOOTON_GH_TOKEN"
+# Optional Git identity:
+# git_name = "Tom Hooton"
+# git_email = "you@example.com"
+
+[oak]
+# Keep github.com/thooton/oak_public updated to the latest Linux release.
+repo = "thooton/oak_public"
+install_dir = "~/.local/share/oak"
+update_on_start = true
+
+[antigravity]
+# Desktop App and CLI (agy) are baked into the container image.
+# "oauth" opens Firefox inside noVNC when you sign in.
+auth_mode = "oauth"
+update_cli_on_start = false
+
+[packages]
+# Extra APT packages installed on container creation (Firefox & core tools are already in the Dockerfile).
+apt = []
+
+[desktop]
+# Install a Fluxbox desktop menu featuring Firefox, Google Antigravity, Oak, and terminal shortcuts.
+configure_fluxbox_menu = true
+default_browser = "firefox"
+
+[secrets]
+# Names of GitHub Codespaces User Secrets (https://github.com/settings/codespaces)
+# expected in this environment. Missing secrets print a reminder without exposing values.
+expected_env = [
+  "THOOTON_GH_TOKEN",
+  # "OPENAI_API_KEY",
+  # "ANTHROPIC_API_KEY",
+  # "HF_TOKEN",
+]
+
+# Optional: hydrate secret env vars into files on disk (written atomically with 0600 permissions).
+# Supports encoding = "plain" (default) or encoding = "base64" (ideal for SSH keys or JSON creds),
+# plus an optional `template` using `{value}`.
+#
+# [[secrets.files]]
+# env = "SSH_PRIVATE_KEY_B64"
+# path = "~/.ssh/id_ed25519"
+# mode = "0600"
+# encoding = "base64"
+#
+# [[secrets.files]]
+# env = "NPM_TOKEN"
+# path = "~/.npmrc"
+# mode = "0600"
+# template = "//registry.npmjs.org/:_authToken={value}\n"
