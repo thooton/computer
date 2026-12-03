@@ -12,7 +12,10 @@ bus_ready() {
         --method org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1
 }
 
-if [[ ${1:-} != --seed ]]; then
+force_seed=0
+if [[ ${1:-} == --seed ]]; then
+    [[ ${2:-} == --force ]] && force_seed=1
+else
     if [[ -d "$state" && -O "$state" && ! -L "$state" && -f "$state/lock" ]]; then
         exec 9<"$state/lock"
         if flock -s -w 15 9 && [[ -f "$state/ready" && -S "$state/bus" ]] && bus_ready; then
@@ -49,7 +52,7 @@ gdbus call --session --timeout 8 --dest org.freedesktop.secrets \
     --object-path /org/freedesktop/secrets --method org.freedesktop.Secret.Service.SetAlias \
     default /org/freedesktop/secrets/collection/session >/dev/null
 
-if ! secret-tool lookup service gemini username antigravity >/dev/null; then
+if [[ "$force_seed" -eq 1 ]] || ! secret-tool lookup service gemini username antigravity >/dev/null; then
     secret-tool store --label="Password for 'antigravity' on 'gemini'" \
         service gemini username antigravity
 fi
