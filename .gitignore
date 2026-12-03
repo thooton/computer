@@ -8,3 +8,6 @@
 __pycache__/
 *.py[cod]
 .DS_Store
+
+# Oak scratch space
+.oak/

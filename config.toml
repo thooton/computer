@@ -14,7 +14,8 @@ repos = [
 ]
 # Fast-forward clean repos on container start.
 pull_on_start = false
-# Codespaces User Secret env var with a fine-grained PAT for cloning private repos.
+# Codespaces User Secret env var with a PAT for cloning private repos (classic `repo` scope if it
+# also has to read soupskin-b2/oak for [oak.plugins]).
 # Falls back to GH_TOKEN and Codespaces' built-in GITHUB_TOKEN if unset.
 token_env = "THOOTON_GH_TOKEN"
 # Optional Git identity:
@@ -26,6 +27,27 @@ token_env = "THOOTON_GH_TOKEN"
 repo = "thooton/oak_public"
 install_dir = "~/.local/share/oak"
 update_on_start = true
+
+[oak.plugins]
+# Private Oak plugins, downloaded from a release of a private repo into ~/.config/oak/plugins
+# (SHA-256 checked; only re-downloaded when the release's build changes).
+repo = "soupskin-b2/oak"
+tag = "plugins-latest"
+names = ["command_center", "quick", "mascot"]
+update_on_start = true
+# Token that can read `repo`. soupskin-b2 is a personal account, so this must be a classic PAT
+# with `repo` scope (fine-grained PATs can't reach other users' repos).
+# Falls back to [github].token_env, then GH_TOKEN / GITHUB_TOKEN.
+token_env = "THOOTON_GH_TOKEN"
+
+[oak.command_center]
+# Connects Oak to the command center by writing ~/.config/oak/command.json (mode 0600) on
+# every create/start, so rotating the secret only needs a Codespace restart.
+url = "https://edit.mimilearn.org/api/oak/command"
+# Codespaces User Secret holding the command center's own token (from `oak-cc gen-token`).
+token_env = "OAK_COMMAND_CENTER_TOKEN"
+# Optional secret overriding `url`.
+url_env = "OAK_COMMAND_CENTER_URL"
 
 [antigravity]
 # Desktop App and CLI (agy) are baked into the container image.
@@ -52,6 +74,7 @@ default_browser = "firefox"
 # expected in this environment. Missing secrets print a reminder without exposing values.
 expected_env = [
   "THOOTON_GH_TOKEN",
+  "OAK_COMMAND_CENTER_TOKEN",
   # "OPENAI_API_KEY",
   # "ANTHROPIC_API_KEY",
   # "HF_TOKEN",

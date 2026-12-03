@@ -5,6 +5,7 @@ Reads `config.toml` from the repository root and converges:
   - Secret file hydration & startup reminders from Codespaces User Secrets
   - Git / GitHub CLI authentication and repository cloning
   - Latest `github.com/thooton/oak_public` Linux release installation
+  - Private Oak plugins (from a private release) and the command center connection
   - Optional extra APT packages & Antigravity CLI updates
   - Fluxbox desktop menu (Firefox, Google Antigravity, Oak, Terminal)
 """
@@ -24,6 +25,7 @@ import tarfile
 import tempfile
 import tomllib
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -353,6 +355,139 @@ def ensure_latest_oak(cfg: dict[str, Any], *, stage: str, dry_run: bool) -> None
     log(f"Installed oak {latest_tag} into {install_dir}")
 
 
+def oak_config_dir() -> Path:
+    base = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    return (Path(base) if base else Path.home() / ".config") / "oak"
+
+
+class _StripAuthOnRedirect(urllib.request.HTTPRedirectHandler):
+    """Drop Authorization when GitHub redirects an asset to its storage host (which rejects it)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and urllib.parse.urlsplit(newurl).netloc != urllib.parse.urlsplit(req.full_url).netloc:
+            new.remove_header("Authorization")
+        return new
+
+
+def download_release_asset(asset_api_url: str, dest: Path, token: str | None) -> None:
+    headers = {"Accept": "application/octet-stream", "User-Agent": "codespaces-workstation-bootstrap"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    opener = urllib.request.build_opener(_StripAuthOnRedirect)
+    with opener.open(urllib.request.Request(asset_api_url, headers=headers), timeout=120) as resp, dest.open("wb") as out:
+        shutil.copyfileobj(resp, out)
+
+
+def sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest().lower()
+
+
+def ensure_oak_plugins(cfg: dict[str, Any], *, stage: str, dry_run: bool) -> None:
+    """Install the configured private Oak plugins from a GitHub release (Linux .so builds)."""
+    plugins_cfg = cfg.get("oak", {}).get("plugins", {})
+    repo = str(plugins_cfg.get("repo", "")).strip()
+    names = [str(n).strip() for n in plugins_cfg.get("names", []) if str(n).strip()]
+    if not repo or not names:
+        return
+    if stage == "start" and not plugins_cfg.get("update_on_start", True):
+        return
+    tag = str(plugins_cfg.get("tag", "plugins-latest")).strip()
+
+    github_cfg = dict(cfg.get("github", {}))
+    if str(plugins_cfg.get("token_env", "")).strip():
+        github_cfg["token_env"] = str(plugins_cfg["token_env"]).strip()
+    token, token_source = resolve_github_token(github_cfg)
+
+    try:
+        release = fetch_json(f"https://api.github.com/repos/{repo}/releases/tags/{tag}", token=token)
+    except urllib.error.HTTPError as exc:
+        hint = "" if exc.code != 404 else (
+            f" ({token_source or 'no token'} can't see {repo}; set a classic PAT with `repo` scope as "
+            f"{plugins_cfg.get('token_env') or github_cfg.get('token_env') or 'GH_TOKEN'})"
+        )
+        warn(f"Could not read release {repo}@{tag}: HTTP {exc.code}{hint}; skipping Oak plugins")
+        return
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        warn(f"Could not read release {repo}@{tag}: {exc}; skipping Oak plugins")
+        return
+
+    assets = {a.get("name"): a.get("url") for a in release.get("assets", []) if a.get("name") and a.get("url")}
+    plugins_dir = oak_config_dir() / "plugins"
+    if not dry_run:
+        plugins_dir.mkdir(parents=True, exist_ok=True)
+
+    for name in names:
+        lib = f"liboak_plugin_{name}.so"
+        if lib not in assets or f"{lib}.sha256" not in assets:
+            warn(f"{repo}@{tag} has no {lib} (with .sha256); skipping")
+            continue
+        target = plugins_dir / lib
+        if dry_run:
+            log(f"[dry-run] Would install Oak plugin {lib} from {repo}@{tag} into {plugins_dir}")
+            continue
+        try:
+            with tempfile.TemporaryDirectory(prefix="oak-plugin-") as tmp:
+                sha_path = Path(tmp) / f"{lib}.sha256"
+                download_release_asset(assets[f"{lib}.sha256"], sha_path, token)
+                expected = sha_path.read_text(encoding="utf-8").split()[0].lower()
+                if target.exists() and sha256_of(target) == expected:
+                    log(f"Oak plugin {name} is up to date")
+                    continue
+                # Download beside the target so the final rename is atomic (Oak may be running).
+                fd, part_name = tempfile.mkstemp(prefix=f".{lib}.", dir=str(plugins_dir))
+                os.close(fd)
+                part = Path(part_name)
+                try:
+                    download_release_asset(assets[lib], part, token)
+                    actual = sha256_of(part)
+                    if actual != expected:
+                        raise ValueError(f"SHA-256 mismatch: expected {expected}, got {actual}")
+                    part.chmod(0o755)
+                    os.replace(part, target)
+                finally:
+                    part.unlink(missing_ok=True)
+            log(f"Installed Oak plugin {name} from {repo}@{tag}")
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError, IndexError) as exc:
+            warn(f"Could not install Oak plugin {name}: {exc}")
+
+
+def configure_oak_command_center(cfg: dict[str, Any], *, dry_run: bool) -> None:
+    """Write Oak's command center connection (~/.config/oak/command.json) from a Codespaces secret."""
+    cc_cfg = cfg.get("oak", {}).get("command_center", {})
+    token_env = str(cc_cfg.get("token_env", "")).strip()
+    if not token_env:
+        return
+    token = os.environ.get(token_env, "").strip()
+    if not token:
+        log(f"{token_env} is unset; leaving Oak's command center connection as it is")
+        return
+
+    url_env = str(cc_cfg.get("url_env", "")).strip()
+    url = (os.environ.get(url_env, "").strip() if url_env else "") or str(cc_cfg.get("url", "")).strip()
+    if not url.startswith("https://"):
+        warn(f"Command center URL must start with https:// (got {url!r}); not connecting Oak")
+        return
+
+    target = oak_config_dir() / "command.json"
+    try:
+        current = json.loads(target.read_text(encoding="utf-8")) if target.exists() else None
+    except (OSError, ValueError):
+        current = None
+    wanted = {"url": url, "token": token}
+    if isinstance(current, dict) and {k: current.get(k) for k in wanted} == wanted:
+        log("Oak command center connection is up to date")
+        return
+    # Keep any other keys Oak may have stored alongside.
+    merged = {**(current if isinstance(current, dict) else {}), **wanted}
+    write_secret_file(target, (json.dumps(merged, indent=2) + "\n").encode("utf-8"), "0600", dry_run=dry_run)
+    log(f"Connected Oak to the command center at {url} (from {token_env})")
+
+
 def sync_repositories(cfg: dict[str, Any], *, stage: str, dry_run: bool) -> None:
     github_cfg = cfg.get("github", {})
     default_user = str(github_cfg.get("user", "thooton")).strip()
@@ -409,11 +544,13 @@ def sync_repositories(cfg: dict[str, Any], *, stage: str, dry_run: bool) -> None
 
 
 def seed_antigravity_keyring(raw: str | None, *, dry_run: bool) -> None:
-    if not raw:
+    if not raw or not raw.strip():
+        log(f"{ANTIGRAVITY_SECRET_ENV} is not set; skipping automatic Antigravity sign-in.")
         return
 
+    payload = raw.strip()
     try:
-        entry = json.loads(raw)
+        entry = json.loads(payload)
     except (ValueError, RecursionError):
         entry = None
     token = entry.get("token") if isinstance(entry, dict) else None
@@ -424,26 +561,56 @@ def seed_antigravity_keyring(raw: str | None, *, dry_run: bool) -> None:
         warn(f"{ANTIGRAVITY_SECRET_ENV} must contain the full Antigravity keyring JSON; skipping import.")
         return
 
+    home = Path.home()
+    # Inside containers (e.g. Codespaces where /.dockerenv exists), Antigravity's
+    # composite_token_storage switches from the OS keyring to file-based token storage:
+    #   - Antigravity Desktop App (language_server): ~/.gemini/jetski-standalone-oauth-token
+    #   - Antigravity CLI (agy):                     ~/.gemini/antigravity-cli/antigravity-oauth-token
+    token_files = (
+        home / ".gemini/jetski-standalone-oauth-token",
+        home / ".gemini/antigravity-cli/antigravity-oauth-token",
+    )
+    seed_hash_path = home / ".cache/antigravity-keyring/seed.sha256"
+    new_hash = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    prev_hash = seed_hash_path.read_text(encoding="utf-8").strip() if seed_hash_path.exists() else None
+    secret_rotated = prev_hash is not None and prev_hash != new_hash
+
     if dry_run:
-        log("[dry-run] Would seed the Antigravity keyring from the Codespaces user secret")
+        log("[dry-run] Would seed Antigravity token files and OS keyring from the Codespaces user secret")
         return
+
+    payload_bytes = (payload + "\n").encode("utf-8")
+    seeded_files: list[str] = []
+    for target in token_files:
+        if secret_rotated or not target.exists() or target.stat().st_size == 0:
+            write_secret_file(target, payload_bytes, "0600", dry_run=False)
+            seeded_files.append(str(target))
+    if seeded_files:
+        log(f"Seeded Antigravity file token storage ({len(seeded_files)} file(s))")
+    else:
+        log("Antigravity file token storage is already populated")
+
+    # Also seed the in-memory OS Secret Service for any non-container keyring lookups.
+    seed_cmd = ["with-antigravity-keyring", "--seed"]
+    if secret_rotated:
+        seed_cmd.append("--force")
     try:
         subprocess.run(
-            ["with-antigravity-keyring", "--seed"],
-            input=raw,
+            seed_cmd,
+            input=payload,
             text=True,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=True,
             timeout=20,
         )
+        log("Antigravity OS keyring is ready")
     except FileNotFoundError:
-        warn("Antigravity keyring helper is missing; rebuild the Codespace.")
-        return
+        warn("Antigravity keyring helper is missing; file token storage is still ready.")
     except (OSError, subprocess.SubprocessError):
-        warn("Could not seed the Antigravity keyring; check the Codespaces desktop dependencies.")
-        return
-    log("Antigravity OS keyring is ready")
+        warn("Could not seed the Antigravity OS keyring; file token storage is still ready.")
+
+    write_secret_file(seed_hash_path, (new_hash + "\n").encode("utf-8"), "0600", dry_run=False)
 
 
 def configure_antigravity(cfg: dict[str, Any], *, stage: str, dry_run: bool) -> None:
@@ -720,6 +887,8 @@ def main() -> int:
         install_extra_apt_packages(cfg, dry_run=args.dry_run)
 
     ensure_latest_oak(cfg, stage=args.stage, dry_run=args.dry_run)
+    ensure_oak_plugins(cfg, stage=args.stage, dry_run=args.dry_run)
+    configure_oak_command_center(cfg, dry_run=args.dry_run)
     configure_antigravity(cfg, stage=args.stage, dry_run=args.dry_run)
     sync_repositories(cfg, stage=args.stage, dry_run=args.dry_run)
 
