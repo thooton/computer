@@ -1,16 +1,9 @@
+// Uses the prebuilt image from .github/workflows/devcontainer-image.yml, so creating a
+// codespace is an image pull instead of a full Docker build. The image itself is defined
+// by image/devcontainer.json + Dockerfile; changes there need the workflow to run first.
 {
   "name": "Persistent Cloud Computer",
-  "build": {
-    "dockerfile": "Dockerfile"
-  },
-  "features": {
-    "ghcr.io/devcontainers/features/desktop-lite:1": {
-      "webPort": "6080",
-      "vncPort": "5901",
-      "password": "noPassword"
-    },
-    "ghcr.io/devcontainers/features/github-cli:1": {}
-  },
+  "image": "ghcr.io/thooton/computer:latest",
   "forwardPorts": [
     6080,
     5901

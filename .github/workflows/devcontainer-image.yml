@@ -1,0 +1,74 @@
+name: Devcontainer image
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - image/**
+      - scripts/with-antigravity-keyring
+      - desktop/**
+      - assets/**
+      - .github/workflows/devcontainer-image.yml
+  # Weekly from-scratch rebuild to pick up new Antigravity / agy / Oak releases and Ubuntu updates.
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      no_cache:
+        description: Rebuild from scratch (re-download Antigravity, agy, Oak and packages)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: devcontainer-image
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      # The image is several GB and the build needs room for layers plus the export.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install devcontainer CLI
+        run: npm install -g @devcontainers/cli@0
+
+      - name: Build and push
+        env:
+          NO_CACHE: ${{ github.event_name == 'schedule' || inputs.no_cache == true }}
+        run: |
+          set -euo pipefail
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          cache_args=(--cache-from "$IMAGE:latest")
+          if [ "$NO_CACHE" = "true" ]; then
+            cache_args=(--no-cache)
+          fi
+          devcontainer build \
+            --workspace-folder . \
+            --config image/devcontainer.json \
+            --image-name "$IMAGE:latest" \
+            --image-name "$IMAGE:$(date -u +%Y%m%d)-${GITHUB_SHA::7}" \
+            "${cache_args[@]}" \
+            --push

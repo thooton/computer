@@ -1,0 +1,27 @@
+// Image definition: the Dockerfile plus the features baked into it.
+//
+// Built and pushed to ghcr.io/thooton/computer by .github/workflows/devcontainer-image.yml.
+// Codespaces use that prebuilt image through /.devcontainer.json, which holds the runtime
+// settings (ports, lifecycle commands, extensions). Don't add lifecycle commands here: they
+// get baked into the image's metadata label and would run in addition to the ones in
+// /.devcontainer.json.
+//
+// Local build: npx @devcontainers/cli build --workspace-folder . --config image/devcontainer.json
+{
+  "name": "Persistent Cloud Computer (image)",
+  "build": {
+    "dockerfile": "../Dockerfile",
+    "context": ".."
+  },
+  "features": {
+    "ghcr.io/devcontainers/features/desktop-lite:1": {
+      "webPort": "6080",
+      "vncPort": "5901",
+      "password": "noPassword"
+    }
+  },
+  "remoteUser": "vscode",
+  "containerEnv": {
+    "VNC_RESOLUTION": "1600x900x24"
+  }
+}
